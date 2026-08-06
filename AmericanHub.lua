@@ -164,12 +164,25 @@ BossFightBtn.MouseButton1Click:Connect(function()
 	makeDraggable(MainFrame2)
 
 	local TargetLabel = Instance.new("TextLabel")
-	TargetLabel.Size = UDim2.new(0, 200, 0, 25)
+	TargetLabel.Size = UDim2.new(0, 170, 0, 25)
 	TargetLabel.Position = UDim2.new(0, 10, 0, 10)
 	TargetLabel.BackgroundTransparency = 1
 	TargetLabel.Text = "Target: None"
+	TargetLabel.TextXAlignment = Enum.TextXAlignment.Left
 	TargetLabel.TextColor3 = Color3.fromRGB(255, 255, 100)
 	TargetLabel.Parent = MainFrame2
+
+	-- Close [X] for the boss panel: stops any running loop, then removes the UI
+	local CloseBtn2 = Instance.new("TextButton")
+	CloseBtn2.Size = UDim2.new(0, 28, 0, 28)
+	CloseBtn2.Position = UDim2.new(1, -34, 0, 8)
+	CloseBtn2.Text = "[X]"
+	CloseBtn2.Font = Enum.Font.SourceSansBold
+	CloseBtn2.TextSize = 16
+	CloseBtn2.TextColor3 = Color3.fromRGB(255, 100, 100)
+	CloseBtn2.BackgroundTransparency = 1
+	CloseBtn2.ZIndex = 12
+	CloseBtn2.Parent = MainFrame2
 
 	local PlayerListBtn = Instance.new("TextButton")
 	PlayerListBtn.Size = UDim2.new(0, 200, 0, 30)
@@ -277,6 +290,10 @@ BossFightBtn.MouseButton1Click:Connect(function()
 			currentStage = 3
 			StageBtn.Text = "MODE: STAGE 3 (Free Look-Evade)"
 			StageBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+		elseif currentStage == 3 then
+			currentStage = 4
+			StageBtn.Text = "MODE: STAGE 4 (Glitch Tear)"
+			StageBtn.BackgroundColor3 = Color3.fromRGB(120, 0, 160)
 		else
 			currentStage = 1
 			StageBtn.Text = "MODE: STAGE 1 (Random)"
@@ -293,9 +310,41 @@ BossFightBtn.MouseButton1Click:Connect(function()
 			* CFrame.Angles(0, randomYaw, 0)
 	end
 
+	-- Stage 4: strobe/tear illusion on your OWN character, then snap far away.
+	-- Because your client owns your character's parts, rapidly scattering each
+	-- limb's CFrame replicates to others as a glitchy vibrating "tear", while the
+	-- Humanoid tugging parts back each frame adds the strobe. Non-destructive:
+	-- when the burst ends the Humanoid re-assembles the body normally.
+	local function glitchTear(myChar, myRoot, targetRoot, distThrottle, rng)
+		local parts = {}
+		for _, d in ipairs(myChar:GetDescendants()) do
+			if d:IsA("BasePart") then
+				table.insert(parts, d)
+			end
+		end
+		local anchor = myRoot.Position
+		-- Rapid directional vibrate + body-part split
+		for _ = 1, 10 do
+			for _, part in ipairs(parts) do
+				part.CFrame = CFrame.new(anchor)
+					* CFrame.new(
+						rng:NextNumber(-3, 3),
+						rng:NextNumber(-3, 3),
+						rng:NextNumber(-3, 3))
+					* CFrame.Angles(
+						rng:NextNumber(0, math.pi * 2),
+						rng:NextNumber(0, math.pi * 2),
+						rng:NextNumber(0, math.pi * 2))
+			end
+			task.wait()
+		end
+		-- Snap far out of sight (much larger throw than the normal flash)
+		forceRandomFlash(targetRoot, myRoot, distThrottle * 25, rng)
+	end
+
 	local function mainLoop(myToken)
 		local rng = Random.new()
-		local stageCooldown = 0
+		local triggerDist = rng:NextNumber(4, 9) -- Stage 2: flash away only inside this range
 		while active and myToken == loopToken do
 			local distThrottle = tonumber(DistInput.Text) or 5
 			local speedThrottle = tonumber(SpeedInput.Text) or 12
@@ -311,16 +360,17 @@ BossFightBtn.MouseButton1Click:Connect(function()
 					task.wait(0.05)
 
 				elseif currentStage == 2 then
+					-- Chase in until VERY close, then flash-orbit away.
+					-- Trigger distance is randomized 4-9 studs so it's less predictable.
 					local vectorToTarget = targetRoot.Position - myRoot.Position
-					if vectorToTarget.Magnitude <= 2.5 or stageCooldown <= 0 then
+					if vectorToTarget.Magnitude <= triggerDist then
 						local a = rng:NextNumber(0, math.pi * 2)
 						local offset = Vector3.new(math.cos(a) * distThrottle, 0, math.sin(a) * distThrottle)
 						myRoot.CFrame = CFrame.new(targetRoot.Position + offset, targetRoot.Position)
-						stageCooldown = 150
+						triggerDist = rng:NextNumber(4, 9) -- pick a fresh trigger range for next approach
 					else
 						local step = vectorToTarget.Unit * (speedThrottle * 0.016)
 						myRoot.CFrame = CFrame.new(myRoot.Position + step, targetRoot.Position)
-						stageCooldown -= 1
 					end
 					task.wait(0.016)
 
@@ -332,6 +382,18 @@ BossFightBtn.MouseButton1Click:Connect(function()
 					if dot > 0.25 and dist < 60 then
 						forceRandomFlash(targetRoot, myRoot, distThrottle, rng)
 						task.wait(0.2)
+					else
+						task.wait(0.02)
+					end
+
+				elseif currentStage == 4 then
+					local lookVector = targetRoot.CFrame.LookVector
+					local dirToMe = (myRoot.Position - targetRoot.Position).Unit
+					local dot = lookVector:Dot(dirToMe)
+					local dist = (targetRoot.Position - myRoot.Position).Magnitude
+					if dot > 0.25 and dist < 60 then
+						glitchTear(myChar, myRoot, targetRoot, distThrottle, rng)
+						task.wait(0.3)
 					else
 						task.wait(0.02)
 					end
@@ -355,5 +417,11 @@ BossFightBtn.MouseButton1Click:Connect(function()
 			ToggleBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 0)
 			loopToken += 1 -- invalidates any running loop
 		end
+	end)
+
+	CloseBtn2.MouseButton1Click:Connect(function()
+		active = false
+		loopToken += 1 -- stop any running loop before tearing down the UI
+		ScreenGui2:Destroy()
 	end)
 end)
