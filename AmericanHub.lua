@@ -344,7 +344,24 @@ BossFightBtn.MouseButton1Click:Connect(function()
 
 	local function mainLoop(myToken)
 		local rng = Random.new()
-		local triggerDist = rng:NextNumber(4, 9) -- Stage 2: flash away only inside this range
+
+		-- Stage 2 touch tracking: flash away only when the target actually
+		-- makes contact with you. We hook the local root's .Touched event and
+		-- re-hook it whenever your character/root changes (e.g. after respawn).
+		local touchedByTarget = false
+		local touchConn = nil
+		local watchedRoot = nil
+		local function hookTouch(root)
+			if touchConn then touchConn:Disconnect() end
+			touchedByTarget = false
+			watchedRoot = root
+			touchConn = root.Touched:Connect(function(hit)
+				local tChar = targetPlayer and targetPlayer.Character
+				if tChar and hit:IsDescendantOf(tChar) then
+					touchedByTarget = true
+				end
+			end)
+		end
 		while active and myToken == loopToken do
 			local distThrottle = tonumber(DistInput.Text) or 5
 			local speedThrottle = tonumber(SpeedInput.Text) or 12
@@ -360,14 +377,17 @@ BossFightBtn.MouseButton1Click:Connect(function()
 					task.wait(0.05)
 
 				elseif currentStage == 2 then
-					-- Chase in until VERY close, then flash-orbit away.
-					-- Trigger distance is randomized 4-9 studs so it's less predictable.
+					-- Chase straight in and ONLY flash away on actual contact.
+					if myRoot ~= watchedRoot then hookTouch(myRoot) end
+					-- Physical .Touched can miss on fast CFrame teleports, so also
+					-- treat a real overlap (~3.5 studs, bodies intersecting) as touch.
 					local vectorToTarget = targetRoot.Position - myRoot.Position
-					if vectorToTarget.Magnitude <= triggerDist then
+					local contact = touchedByTarget or vectorToTarget.Magnitude <= 3.5
+					if contact then
 						local a = rng:NextNumber(0, math.pi * 2)
 						local offset = Vector3.new(math.cos(a) * distThrottle, 0, math.sin(a) * distThrottle)
 						myRoot.CFrame = CFrame.new(targetRoot.Position + offset, targetRoot.Position)
-						triggerDist = rng:NextNumber(4, 9) -- pick a fresh trigger range for next approach
+						touchedByTarget = false
 					else
 						local step = vectorToTarget.Unit * (speedThrottle * 0.016)
 						myRoot.CFrame = CFrame.new(myRoot.Position + step, targetRoot.Position)
@@ -402,6 +422,7 @@ BossFightBtn.MouseButton1Click:Connect(function()
 				task.wait(0.5)
 			end
 		end
+		if touchConn then touchConn:Disconnect() end
 	end
 
 	ToggleBtn.MouseButton1Click:Connect(function()
